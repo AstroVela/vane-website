@@ -86,7 +86,7 @@ from pydantic import BaseModel, ConfigDict
 class TicketLabel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    topic: Literal["物流", "质量", "账单", "其他"]
+    topic: Literal["shipping", "quality", "billing", "other"]
     refund_requested: bool
 ```
 
@@ -151,7 +151,7 @@ from pydantic import BaseModel, ConfigDict
 class TicketLabel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    topic: Literal["物流", "质量", "账单", "其他"]
+    topic: Literal["shipping", "quality", "billing", "other"]
     refund_requested: bool
 ```
 
@@ -170,7 +170,7 @@ from pydantic import BaseModel, ConfigDict
 class TicketLabel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    topic: Literal["物流", "质量", "账单", "其他"]
+    topic: Literal["shipping", "quality", "billing", "other"]
     refund_requested: bool
 
 
@@ -180,8 +180,8 @@ with vane.connect() as con:
     # 1. Prepare the ticket data
     tickets = con.sql("""
         SELECT * FROM (VALUES
-            (1, '杯子到货就碎了，请退款。'),
-            (2, '快递现在到哪里了？')
+            (1, 'The cup was broken when it arrived. Please issue a refund.'),
+            (2, 'Where is my package now?')
         ) AS t(id, text)
     """)
 
@@ -193,7 +193,7 @@ with vane.connect() as con:
         model="gpt-4o-mini",
         return_format=TicketLabel,
         output_column="label",
-        system_message="归类工单主题，并判断客户是否明确要求退款。",
+        system_message="Classify the ticket by topic and determine whether the customer explicitly asks for a refund.",
     )
 
     # 3. Aggregate directly on the fields returned by the model
@@ -212,10 +212,10 @@ with vane.connect() as con:
 
 ### Step 3. View the results
 
-When the model classifies the tickets as expected, the report returns the following result. The label `质量` means “quality.”
+When the model classifies the tickets as expected, the report returns the following result.
 
 ```text
-[("质量", 1)]
+[("quality", 1)]
 ```
 
 The workflow handles API requests, JSON parsing, type conversion, and matching the result back to the tickets without additional application code.
