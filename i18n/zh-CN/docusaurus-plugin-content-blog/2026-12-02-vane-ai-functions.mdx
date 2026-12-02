@@ -126,7 +126,7 @@ Vane 会校验返回向量的数量、维度和数值有效性，确保非 NULL 
 
 假设系统中有一批客服工单，需要识别每条工单的主题，以及客户是否明确提出退款要求。
 
-**输入数据：**
+输入数据：
 
 | id | text |
 | --- | --- |
@@ -140,7 +140,7 @@ Vane 会校验返回向量的数量、维度和数值有效性，确保非 NULL 
 
 最终，需要统计明确提出退款要求的工单数量，并按照主题分组。
 
-**第一步：定义输出结构**
+### 第一步：定义输出结构
 
 使用 Pydantic 定义模型输出格式：
 
@@ -157,7 +157,7 @@ class TicketLabel(BaseModel):
 
 这样，模型需要返回两个字段：`topic` 和 `refund_requested`。
 
-**第二步：使用 AI Function 执行批量分类**
+### 第二步：使用 AI Function 执行批量分类
 
 安装 `vane-ai[openai]` 和 Pydantic 2，并为执行进程配置 `OPENAI_API_KEY`。
 
@@ -210,7 +210,7 @@ with vane.connect() as con:
     print(report.fetchall())
 ```
 
-**第三步：查看统计结果**
+### 第三步：查看统计结果
 
 当模型按预期完成分类时，输出为：
 

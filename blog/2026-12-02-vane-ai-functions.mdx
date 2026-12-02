@@ -126,7 +126,7 @@ This support ticket example shows how to add model inference to a data query.
 
 Suppose you have a batch of support tickets and need to identify each ticket's topic and whether the customer explicitly asked for a refund.
 
-**Input data**
+Input data
 
 | id | text |
 | --- | --- |
@@ -140,7 +140,7 @@ We want the model to do two things.
 
 Finally, count the tickets with explicit refund requests and group them by topic.
 
-**Step 1. Define the output structure**
+### Step 1. Define the output structure
 
 Use Pydantic to define the model output.
 
@@ -157,7 +157,7 @@ class TicketLabel(BaseModel):
 
 The model must return two fields, `topic` and `refund_requested`.
 
-**Step 2. Run batch classification with an AI Function**
+### Step 2. Run batch classification with an AI Function
 
 Install `vane-ai[openai]` and Pydantic 2, and set `OPENAI_API_KEY` in the process environment.
 
@@ -210,7 +210,7 @@ with vane.connect() as con:
     print(report.fetchall())
 ```
 
-**Step 3. View the results**
+### Step 3. View the results
 
 When the model classifies the tickets as expected, the report returns the following result. The label `质量` means “quality.”
 
