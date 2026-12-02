@@ -1,0 +1,98 @@
+---
+slug: vane-ai-functions
+title: "Vane AI Function：让模型推理直接处理数据列"
+description: 用 Vane Data 为客服工单生成结构化标签，在 SQL 中统计退款请求，并生成可用于相似度检索的向量。
+date: 2026-12-02
+---
+
+<p className="blog-body-lead">哪些问题最常引发退款请求？用 Vane Data，可以先让模型给每条客服工单打上标签，再用 SQL 按主题统计，同时保留工单 ID 和原文，方便回查。</p>
+
+<!-- truncate -->
+
+在批量处理任务中，发出模型请求只是第一步。开发者还要安排并发与重试、校验模型响应，再把结果对应回原始记录，才能继续筛选和统计。Vane 的 AI Function 直接对数据列执行推理，返回下游查询可用的值。
+
+- `vane.ai.prompt` 可以生成文本或原生 DuckDB `STRUCT`。将 Pydantic 模型或 JSON Schema 传给 `return_format`，即可校验结构化输出。
+- `vane.ai.embed` 将文本转成固定维度的 `FLOAT[n]` 向量，用于相似度计算和向量检索。Vane 会检查返回的向量数量、维度，以及向量元素是否为有限值。
+
+两种函数都可以构建用于投影的惰性 Expression。传入 Relation 时，推理结果与输入逐行对应。为结果指定一个新的列名，就能将它与原有列一起保留。
+
+## 用模型分类工单，再统计退款请求
+
+示例为每条工单生成两个字段：主题和一个布尔值，表示客户是否明确要求退款。随后用 SQL 按主题统计退款请求。
+
+先查看 [Vane Data 安装指南](/zh-CN/docs/data/quickstart/installation) 确认平台要求，再安装包含 OpenAI 依赖的 Vane 和 Pydantic 2。运行脚本前，在执行环境中设置 `OPENAI_API_KEY`。
+
+```bash
+python -m pip install "vane-ai[openai]>=0.3.0" "pydantic>=2,<3"
+```
+
+```python
+from typing import Literal
+
+import vane
+from pydantic import BaseModel, ConfigDict
+
+
+class TicketLabel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    topic: Literal["物流", "质量", "账单", "其他"]
+    refund_requested: bool
+
+
+vane.configure(runner="local")
+
+with vane.connect() as con:
+    tickets = con.sql("""
+        SELECT * FROM (VALUES
+            (1, '杯子到货就碎了，请退款。'),
+            (2, '快递现在到哪里了？')
+        ) AS t(id, text)
+    """)
+
+    labeled = vane.ai.prompt(
+        tickets,
+        vane.col("text"),
+        provider="openai",
+        model="gpt-4o-mini",
+        return_format=TicketLabel,
+        output_column="label",
+        system_message=(
+            "归类工单主题。只有客户明确提出退款要求时，"
+            "才将 refund_requested 设为 true。"
+        ),
+    )
+
+    report = labeled.query("labeled", """
+        SELECT label.topic AS topic, count(*) AS tickets
+        FROM labeled
+        WHERE label.refund_requested
+        GROUP BY label.topic
+        ORDER BY topic
+    """)
+    print(report.fetchall())
+```
+
+模型按预期完成分类时，统计结果如下。
+
+```text
+[('质量', 1)]
+```
+
+第一条工单为「质量」类贡献了一次退款请求。第二条工单仍保留在 `labeled` 中，布尔条件将它排除在统计之外。SQL 可以直接读取 `STRUCT` 中的 `label.topic` 和 `label.refund_requested`，也可以通过保留的 `id` 和 `text` 回查分类结果。
+
+## 配置批量推理的执行与错误处理
+
+`batch_size` 控制每个执行批次提交的行数。在支持 Actor 的执行后端上，`actor_number` 控制参与执行的 Actor 数量。对远程 Prompt Provider，`max_concurrency_per_actor` 可以限制每个 Actor 同时发出的请求数。
+
+默认情况下，远程 Prompt 和 Embed 在首次尝试后最多重试三次，原生 vLLM Prompt 的重试次数为零。默认的 `on_error="raise"` 会在行执行失败时抛出异常。允许部分成功时，可以设置 `on_error="ignore"`，保留出错的输入行，并把对应的输出设为 `NULL`。配置、Schema 和初始化错误仍会报错。如果用这些结果做报表，解读统计数字前要先检查有多少条标签为 `NULL`。
+
+## 缩小推理范围并复用结果
+
+如果只需处理新增或变更的工单，可以先筛选输入，再调用模型。如果需要保留全部源记录，可以用条件表达式把无需处理的行的输入设为 `NULL`。当 `prompt` 只接收一个值为 `NULL` 的消息，或 `embed` 的文本输入为 `NULL` 时，函数会直接返回 `NULL`，跳过模型请求。
+
+多个报表需要同一份分类结果时，可以把带标签的工单明细写入持久化存储，保留工单 ID 以便回查原文。需要反复检索相似工单时，向量结果也可以用同样的方式保存和复用。
+
+- [Prompt API](/zh-CN/docs/data/reference/ai/prompt)
+- [Embed API](/zh-CN/docs/data/reference/ai/embed)
+- [AI Functions 完整参考](/zh-CN/docs/data/reference/ai)
+- [Vane GitHub 仓库](https://github.com/AstroVela/vane)
