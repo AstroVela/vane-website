@@ -1,0 +1,250 @@
+---
+slug: vane-ai-functions
+title: "Vane AI Functions: Making Model Inference Part of Data Processing"
+description: Run prompts and embeddings on data columns with Vane and use structured results and vectors in subsequent queries.
+date: 2026-12-02
+---
+
+<p className="blog-body-lead">Models are becoming an important part of data processing workflows.</p>
+
+Extracting structured fields from text, identifying content categories, and generating vectors for semantic search all require combining model outputs with existing business data for further filtering, joins, aggregation, and storage. In a conventional implementation, model calls usually happen outside the data query. Developers write a separate request loop, manage concurrency and retries, parse model responses, and match the results back to the original data. This adds a layer of application code between model inference and data processing.
+
+<!-- truncate -->
+
+Vane AI Functions organize this work differently. They encapsulate model calls as data processing operations, so prompts and embeddings can operate directly on data columns. Structured results and vectors can enter subsequent queries as native data types and stay aligned with the original records row by row.
+
+Developers define the input, choose a model, and specify the output structure to add inference to an existing data processing workflow. Vane's execution layer handles request scheduling, batch execution, failures, and result validation.
+
+**Model calls become a computation step inside the data pipeline, replacing a separate program outside the query.**
+
+## Why use AI Functions?
+
+Bringing model calls into batch data processing takes API requests and a reliable way to feed inference results into downstream computations.
+
+There are three main questions.
+
+1. **How can you run many model requests reliably?**
+
+   Model services have concurrency limits, request timeouts, and transient failures. Sending more requests can hit rate limits and may do little to improve throughput. Batch inference requires organizing requests, controlling concurrency, and retrying transient errors. You also need to decide how to handle individual failures so a few exceptions do not interrupt the entire job.
+
+2. **How can you turn model output into usable data?**
+
+   Model-generated text may fail to meet business requirements. Even JSON responses can have missing fields, mismatched types, or an unexpected structure. If you still need to parse responses, cast fields, and match them back to source records, integrating model calls into existing queries takes extra work.
+
+3. **How can you control inference costs and reuse results?**
+
+   Batch model calls incur API fees and take time. Running inference on data that requires no processing adds unnecessary overhead. If results go unsaved, later reports or queries may rerun the same inference.
+
+AI Functions bring these engineering concerns into the data execution workflow so developers can use models as data operations.
+
+## How do Vane AI Functions work?
+
+Vane provides two core AI operations, `prompt` and `embed`.
+
+- `prompt` runs model inference on input data. It can produce text or generate a native STRUCT from a specified schema.
+- `embed` converts text to fixed-dimension vectors for similarity calculations and vector search.
+
+Both support Expression and Relation inputs. When you pass a Relation, Vane keeps the original columns and appends the model output.
+
+### Batch execution and error handling to match model service capacity
+
+When processing large volumes of data, Vane handles the model request loop.
+
+AI Functions offer batch execution and concurrency settings so you can size the work to the model service's throughput.
+
+For example, you can adjust the following settings.
+
+- `batch_size` controls the number of rows submitted in each execution batch.
+- `actor_number` controls the number of actors that execute the work.
+- `max_concurrency_per_actor` controls concurrent requests within each actor for remote Prompt providers.
+- `max_retries` controls the number of retries after the initial request fails.
+
+Remote Prompt and embedding operations retry up to three times by default after the initial request fails. Retries can help a job recover from transient failures. Native vLLM Prompt uses zero retries by default.
+
+You can also choose an error policy for the job.
+
+By default, `on_error="raise"` raises an exception when execution fails for a row. For batch jobs that can use partial results, set `on_error="ignore"` to return NULL for rows that fail while keeping successful results.
+
+The `ignore` policy applies to row execution errors. Invalid configurations, schema errors, and initialization errors still surface.
+
+This lets developers choose between failing on row errors and accepting partial results, depending on the job's requirements.
+
+### Structured output for direct use in queries
+
+For classification, information extraction, and content recognition, a piece of model-generated text is often insufficient.
+
+Downstream work may need to group by a category, filter by a Boolean, or extract a property from a nested object. If every model output is a string, those operations require extra parsing and conversion.
+
+Vane's `prompt` supports Pydantic models and JSON Schema for defining the output structure.
+
+Here is a schema for a ticket classification result.
+
+```python
+from typing import Literal
+from pydantic import BaseModel, ConfigDict
+
+class TicketLabel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: Literal["shipping", "quality", "billing", "other"]
+    refund_requested: bool
+```
+
+Pass the model to `return_format`. Vane validates the model output against the schema and converts valid results to a native DuckDB STRUCT.
+
+The resulting structured fields can participate directly in data queries, with no separate JSON parsing step.
+
+- Use `label.topic` to group and aggregate results.
+- Use `label.refund_requested` as a Boolean filter.
+- Use fields in nested structures in subsequent queries.
+
+The original columns stay in place, and the model results stay aligned with the corresponding records.
+
+This matters for data processing because the model generates the result and Vane converts it into data that downstream computations can use directly.
+
+### Vector generation and filtering to run inference only where needed
+
+Alongside structured generation, Vane provides `embed` to convert text into fixed-dimension FLOAT vectors.
+
+You can use the resulting embedding column in similarity calculations and vector search.
+
+Vane validates the number of returned vectors, their dimensions, and the validity of their values, so non-NULL results match the expected vector type.
+
+In batch jobs, you can also use query conditions to control which rows go through inference.
+
+For example, use SQL to select new records, data that needs reprocessing, or content within a particular business scope before running an AI Function.
+
+When you need to keep every original record, use a conditional expression to determine which inputs go through further processing.
+
+This reduces unnecessary model calls and lowers inference costs.
+
+Vane's data operations also let you save and reuse model results. For classifications or embeddings you use repeatedly, materialize the results in persistent storage so later queries can reuse the inference output.
+
+## Example: Classify and count support tickets with an AI Function
+
+This support ticket example shows how to add model inference to a data query.
+
+Suppose you have a batch of support tickets and need to identify each ticket's topic and whether the customer explicitly asked for a refund.
+
+Input data
+
+| id | text |
+| --- | --- |
+| 1 | The cup was broken when it arrived. Please issue a refund. |
+| 2 | Where is my package now? |
+
+We want the model to do two things.
+
+1. Assign each ticket to shipping, quality, billing, or other.
+2. Determine whether the customer explicitly asks for a refund.
+
+Finally, count the tickets with explicit refund requests and group them by topic.
+
+### Step 1. Define the output structure
+
+Use Pydantic to define the model output.
+
+```python
+from typing import Literal
+from pydantic import BaseModel, ConfigDict
+
+class TicketLabel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: Literal["shipping", "quality", "billing", "other"]
+    refund_requested: bool
+```
+
+The model must return two fields, `topic` and `refund_requested`.
+
+### Step 2. Run batch classification with an AI Function
+
+Install `vane-ai[openai]` and Pydantic 2, and set `OPENAI_API_KEY` in the process environment.
+
+```python
+import vane
+from typing import Literal
+from pydantic import BaseModel, ConfigDict
+
+
+class TicketLabel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: Literal["shipping", "quality", "billing", "other"]
+    refund_requested: bool
+
+
+vane.configure(runner="local")
+
+with vane.connect() as con:
+    # 1. Prepare the ticket data
+    tickets = con.sql("""
+        SELECT * FROM (VALUES
+            (1, 'The cup was broken when it arrived. Please issue a refund.'),
+            (2, 'Where is my package now?')
+        ) AS t(id, text)
+    """)
+
+    # 2. Call the model to generate structured labels
+    labeled = vane.ai.prompt(
+        tickets,
+        vane.col("text"),
+        provider="openai",
+        model="gpt-4o-mini",
+        return_format=TicketLabel,
+        output_column="label",
+        system_message="Classify the ticket by topic and determine whether the customer explicitly asks for a refund.",
+    )
+
+    # 3. Aggregate directly on the fields returned by the model
+    report = labeled.query("labeled", """
+        SELECT
+            label.topic AS topic,
+            count(*) AS tickets
+        FROM labeled
+        WHERE label.refund_requested
+        GROUP BY label.topic
+        ORDER BY topic
+    """)
+
+    print(report.fetchall())
+```
+
+### Step 3. View the results
+
+When the model classifies the tickets as expected, the report returns the following result.
+
+```text
+[("quality", 1)]
+```
+
+The workflow handles API requests, JSON parsing, type conversion, and matching the result back to the tickets without additional application code.
+
+Vane brings these steps into the same data processing pipeline.
+
+`Source tickets → Model inference → Structured results → SQL filtering and aggregation`
+
+You can group directly on `label.topic` and filter on the Boolean `label.refund_requested`. The original ticket IDs and text remain available.
+
+In production, you can persist the detailed classification results for reuse across reports, business analysis, and later processing.
+
+## From model calls to data-driven AI workflows
+
+Along with reducing model-calling code, AI Functions change how you organize model inference in a data system.
+
+Previously, developers maintained model-calling logic outside their data queries, converted the results, and wrote them back to the original data.
+
+With Vane AI Functions, models can process data columns directly. The resulting structured data and vectors can then take part in existing data operations.
+
+This lets you bring text classification, information extraction, and vector generation into existing data pipelines.
+
+Developers can start with a specific output field. Choose the data to process, define the model's output structure, validate the results, and use them in downstream queries and business analysis.
+
+**Making model inference a first-class data operation lets AI take part directly in data computation.**
+
+For more on the interfaces and parameters, see the following references.
+
+- [Vane AI Functions Prompt API](/docs/data/reference/ai/prompt)
+- [Vane AI Functions Embed API](/docs/data/reference/ai/embed)
+- [Vane AI Functions reference](/docs/data/reference/ai)
+- [Vane GitHub repository](https://github.com/AstroVela/vane)
