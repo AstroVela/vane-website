@@ -42,7 +42,7 @@ Vane Data 为这些对象提供了不同的类型。例如：
 
 假设一个目录下有三张图片，尺寸分别是 640×480、320×240 和 64×64。我们希望只处理宽度不小于 300 像素的图片，并将它们缩放到 224×224。
 
-下面的 SQL 改编自 [Vane Data 官方 Quickstart](https://vane.astrovela.ai/docs/data/quickstart/quickstart)，在 Vane Data Local Runner 中运行。请在同一 Python 环境安装 `vane-ai[image]`，图片目录 `quickstart-images/` 相对于运行时的工作目录。它展示了这个流程的核心步骤：
+下面的 SQL 改编自 [Vane Data 官方 Quickstart](https://vane.astrovela.ai/docs/data/quickstart/quickstart)，在 Vane Data Local Runner 中运行。请在同一 Python 环境安装 `vane-ai[image]`，图片目录 `quickstart-images/` 相对于运行时的工作目录。连接前使用 `vane.configure(runner="local")` 选择 Local Runner。查询展示了这个流程的核心步骤：
 
 ```sql
 WITH images AS (

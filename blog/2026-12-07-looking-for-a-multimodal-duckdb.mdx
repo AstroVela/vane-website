@@ -42,7 +42,7 @@ This distinction lets you work with file references and metadata before deciding
 
 Suppose a directory contains three images measuring 640×480, 320×240, and 64×64. We want to process only images at least 300 pixels wide and resize them to 224×224.
 
-The SQL below is adapted from the [official Vane Data Quickstart](/docs/data/quickstart/quickstart) and runs with the Vane Data Local Runner. Install `vane-ai[image]` in the same Python environment; the `quickstart-images/` directory is relative to the working directory. The query shows the core steps:
+The SQL below is adapted from the [official Vane Data Quickstart](/docs/data/quickstart/quickstart) and runs with the Vane Data Local Runner. Install `vane-ai[image]` in the same Python environment; the `quickstart-images/` directory is relative to the working directory. Choose the Local Runner before connecting with `vane.configure(runner="local")`. The query shows the core steps:
 
 ```sql
 WITH images AS (
