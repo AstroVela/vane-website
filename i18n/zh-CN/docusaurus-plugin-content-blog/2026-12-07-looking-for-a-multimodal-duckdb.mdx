@@ -22,7 +22,7 @@ image: /img/products/data-execution-zh-CN.svg
 
 DuckDB 擅长分析结构化数据：筛选、聚合、关联，以及读取 Parquet 等文件。它也可以读取文件的二进制内容。对于图片解码、视频抽帧或模型推理，开发者通常还需要组合其他库，处理数据在不同步骤之间的传递。[DuckDB 文件读取文档](https://duckdb.org/docs/stable/guides/file_formats/read_file)
 
-[Vane Data](https://vane.astrovela.ai/docs/data) 基于 DuckDB 的分支构建，在 SQL 和 Python 接口之上扩展了多模态数据类型、媒体处理函数，以及本地和基于 Ray 的执行能力。
+[Vane Data](/zh-CN/docs/data) 基于 DuckDB 的分支构建，在 SQL 和 Python 接口之上扩展了多模态数据类型、媒体处理函数，以及本地和基于 Ray 的执行能力。
 
 你可以继续用表格的方式组织数据：每一行既有业务字段，也可以有图片、视频或音频的文件引用。之后在同一条流程中筛选记录、读取媒体信息、处理内容，或者调用模型生成新的字段。
 
@@ -36,13 +36,13 @@ Vane Data 为这些对象提供了不同的类型。例如：
 - `IMAGE` 表示解码后的图片像素，可以用于缩放等操作。
 - `TENSOR` 表示数值数组，音频波形也可以用张量表示。
 
-这种区分让我们可以先处理相对轻量的文件引用和元数据，再决定哪些文件需要进入后续处理。例如，先检查图片尺寸，筛掉过小的图片，再对剩余图片解码和缩放。[Vane Data 多模态类型文档](https://vane.astrovela.ai/docs/data/reference/multimodal-data)
+这种区分让我们可以先处理相对轻量的文件引用和元数据，再决定哪些文件需要进入后续处理。例如，先检查图片尺寸，筛掉过小的图片，再对剩余图片解码和缩放。[Vane Data 多模态类型文档](/zh-CN/docs/data/reference/multimodal-data)
 
 ## 一个例子：先筛选图片，再生成缩略图数据
 
 假设一个目录下有三张图片，尺寸分别是 640×480、320×240 和 64×64。我们希望只处理宽度不小于 300 像素的图片，并将它们缩放到 224×224。
 
-下面的 SQL 改编自 [Vane Data 官方 Quickstart](https://vane.astrovela.ai/docs/data/quickstart/quickstart)，在 Vane Data Local Runner 中运行。请在同一 Python 环境安装 `vane-ai[image]`，图片目录 `quickstart-images/` 相对于运行时的工作目录。连接前使用 `vane.configure(runner="local")` 选择 Local Runner。查询展示了这个流程的核心步骤：
+下面的 SQL 改编自 [Vane Data 官方 Quickstart](/zh-CN/docs/data/quickstart/quickstart)，在 Vane Data Local Runner 中运行。请在同一 Python 环境安装 `vane-ai[image]`，图片目录 `quickstart-images/` 相对于运行时的工作目录。连接前使用 `vane.configure(runner="local")` 选择 Local Runner。查询展示了这个流程的核心步骤：
 
 ```sql
 WITH images AS (
@@ -63,7 +63,7 @@ WHERE info.width >= 300;
 
 这条流程先列出图片文件并读取尺寸，再对符合条件的图片解码和缩放。64×64 的图片会在像素解码前被筛掉。预期返回两行：640×480 和 320×240 的原图各对应一张 224×224 图片。
 
-这里得到的 `thumbnail` 是查询结果中的图片数据；如果需要保存为图片文件，还需要增加编码和写出步骤。完整的可运行示例，包括如何准备三张图片、安装图片依赖，以及用 SQL 或 Python Relation API 执行，可以参考 [Vane Data Quickstart](https://vane.astrovela.ai/docs/data/quickstart/quickstart)。
+这里得到的 `thumbnail` 是查询结果中的图片数据；如果需要保存为图片文件，还需要增加编码和写出步骤。完整的可运行示例，包括如何准备三张图片、安装图片依赖，以及用 SQL 或 Python Relation API 执行，可以参考 [Vane Data Quickstart](/zh-CN/docs/data/quickstart/quickstart)。
 
 这个小例子没有涉及模型，却展示了一个处理多模态数据时常见的思路：**尽量先缩小数据范围，再执行成本更高的媒体处理或推理。** 至于实际能节省多少时间和资源，还要看文件位置、筛选条件和具体工作负载。
 
@@ -76,7 +76,7 @@ WHERE info.width >= 300;
 - 调用模型生成描述、分类结果或 embedding；
 - 将处理结果与原来的业务字段关联，供检索、分析或构建训练数据使用。
 
-Vane Data 提供媒体处理函数、Python UDF 和 AI 操作接口，可以把数据转换与模型调用组织在一条流程中。图片、音频和视频函数默认使用 Python 后端，需要安装对应的可选依赖；模型调用也需要配置相应的服务或推理环境。[功能概览](https://vane.astrovela.ai/docs/data) · [多模态函数参考](https://vane.astrovela.ai/docs/data/reference/multimodal-data)
+Vane Data 提供媒体处理函数、Python UDF 和 AI 操作接口，可以把数据转换与模型调用组织在一条流程中。图片、音频和视频函数默认使用 Python 后端，需要安装对应的可选依赖；模型调用也需要配置相应的服务或推理环境。[功能概览](/zh-CN/docs/data) · [多模态函数参考](/zh-CN/docs/data/reference/multimodal-data)
 
 例如，一支视觉团队可以从业务清单出发，先筛出待复核的一批视频，再抽取需要查看的画面，交给模型或人工处理，最后保留视频来源和时间信息。这样，结果仍能回到原始业务记录，方便复查，而不会只剩下一批难以对应来源的图片。
 
@@ -84,7 +84,7 @@ Vane Data 提供媒体处理函数、Python UDF 和 AI 操作接口，可以把�
 
 Vane Data 支持本地执行，也支持基于 Ray 运行分布式任务。你可以先用本地图片验证流程，数据规模和处理需求增长后，再考虑使用 Ray。
 
-运行环境切换时，仍然需要确认所有工作节点都能访问输入数据，并安装相应的媒体依赖。Quickstart 的本地图片示例不需要 GPU、模型密钥或外部集群，适合先体验基本流程。[快速开始](https://vane.astrovela.ai/docs/data/quickstart/quickstart)
+运行环境切换时，仍然需要确认所有工作节点都能访问输入数据，并安装相应的媒体依赖。Quickstart 的本地图片示例不需要 GPU、模型密钥或外部集群，适合先体验基本流程。[快速开始](/zh-CN/docs/data/quickstart/quickstart)
 
 ## Vane Data 适合什么场景？
 
@@ -94,6 +94,6 @@ Vane Data 支持本地执行，也支持基于 Ray 运行分布式任务。你�
 
 可以从一批真实图片开始：选出需要处理的文件，检查尺寸，完成转换，再看看结果能否顺利交给下一步。一次完整的小任务，比抽象地比较功能列表更容易判断它是否适合你的工作。
 
-- [查看 Vane Data 文档](https://vane.astrovela.ai/docs/data)
-- [运行本地图片 Quickstart](https://vane.astrovela.ai/docs/data/quickstart/quickstart)
+- [查看 Vane Data 文档](/zh-CN/docs/data)
+- [运行本地图片 Quickstart](/zh-CN/docs/data/quickstart/quickstart)
 - [访问 GitHub 项目](https://github.com/AstroVela/vane)
