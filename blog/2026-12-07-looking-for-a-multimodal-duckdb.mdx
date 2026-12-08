@@ -1,0 +1,99 @@
+---
+slug: looking-for-a-multimodal-duckdb
+title: "Are You Looking for a DuckDB for Multimodal Data Processing?"
+description: Explore how Vane Data brings image, audio, and video processing into a familiar DuckDB SQL and Python workflow.
+date: 2026-12-07
+image: /img/products/data-execution-en.svg
+---
+
+If you use DuckDB regularly, the workflow will feel familiar: take a CSV or Parquet file and write a few lines of SQL to filter, join, and aggregate the data. You can start analyzing locally without first moving everything into a complex platform.
+
+<!-- truncate -->
+
+When your data includes images, video, or audio as well as tables, however, the workflow can grow longer.
+
+Suppose you need to select products in a particular category, check the dimensions of their images, create thumbnails, and pass the results to a model or an analysis task. The business information is in a table, the images are in a file system or object store, and the image-processing code is in a separate Python script. There are tools for each step, but connecting them takes work.
+
+**What if you could put table queries and media processing into one data pipeline using the SQL and Python you already know?**
+
+That is the problem Vane Data aims to address.
+
+## From Table Analytics to Multimodal Processing
+
+DuckDB is well suited to structured data analysis: filtering, aggregation, joins, and reading files such as Parquet. It can also read files as binary data. For image decoding, video frame extraction, or model inference, developers typically combine it with other libraries and manage the handoff between steps. [DuckDB file-reading documentation](https://duckdb.org/docs/stable/guides/file_formats/read_file)
+
+[Vane Data](/docs/data) is built on a fork of DuckDB. It extends the engine with multimodal data types and media-processing functions, and supports both local and Ray-based execution through SQL and Python interfaces.
+
+You can continue to organize data in tables: a row can contain business fields alongside references to images, video, or audio. In the same pipeline, you can filter records, inspect media metadata, process content, or call a model to generate new fields.
+
+## Files, Images, and Tensors as Data
+
+One distinction matters when working with multimodal data: **where a file is located** and **what its decoded content contains** are different things.
+
+Vane Data provides types for both:
+
+- `FILE` represents a file reference; `IMAGEFILE`, `AUDIOFILE`, and `VIDEOFILE` represent references to specific media types.
+- `IMAGE` represents decoded image pixels that can be resized or otherwise processed.
+- `TENSOR` represents numeric arrays, including audio waveforms.
+
+This distinction lets you work with file references and metadata before deciding which files need further processing. For example, you can check image dimensions, filter out images that are too small, and then decode and resize the remaining ones. [Vane Data multimodal data reference](/docs/data/reference/multimodal-data)
+
+## Example: Filter Images Before Creating Thumbnail Data
+
+Suppose a directory contains three images measuring 640×480, 320×240, and 64×64. We want to process only images at least 300 pixels wide and resize them to 224×224.
+
+The SQL below is adapted from the [official Vane Data Quickstart](/docs/data/quickstart/quickstart) and runs with the Vane Data Local Runner. Install `vane-ai[image]` in the same Python environment; the `quickstart-images/` directory is relative to the working directory. Choose the Local Runner before connecting with `vane.configure(runner="local")`. The query shows the core steps:
+
+```sql
+WITH images AS (
+    SELECT image_file(file) AS source
+    FROM list_files('quickstart-images/*.png')
+),
+selected AS (
+    SELECT source, image_file_metadata(source) AS info
+    FROM images
+)
+SELECT
+    info.width AS source_width,
+    info.height AS source_height,
+    resize(decode_image_file(source, 'RGB'), 224, 224) AS thumbnail
+FROM selected
+WHERE info.width >= 300;
+```
+
+The pipeline lists the image files and reads their dimensions, then decodes and resizes the images that pass the filter. The 64×64 image is filtered out before pixel decoding. The expected result has two rows: the 640×480 and 320×240 source images each produce a 224×224 image.
+
+The `thumbnail` value is image data in the query result. Saving it as an image file requires additional encoding and output steps. For a complete runnable example, including how to prepare the three images, install the image dependencies, and execute the pipeline with SQL or the Python Relation API, see the [Vane Data Quickstart](/docs/data/quickstart/quickstart).
+
+This small example does not involve a model, but it illustrates a useful principle for multimodal processing: **narrow the input before more expensive media processing or inference where possible.** Actual time and resource savings depend on the file locations, filter, and workload.
+
+## When Data Goes Through a Model
+
+Resizing images is only a starting point. A workflow might also need to:
+
+- Extract video frames to inspect content at a particular time.
+- Decode audio into waveforms and resample them.
+- Call a model to generate descriptions, classifications, or embeddings.
+- Connect the results to original business fields for search, analysis, or training data.
+
+Vane Data provides media functions, Python UDFs, and AI operations so that data transformations and model calls can be organized in a single pipeline. Image, audio, and video functions use Python backends by default and require the corresponding optional dependencies. Model calls also require a configured service or inference environment. [Overview](/docs/data) · [Multimodal data reference](/docs/data/reference/multimodal-data)
+
+For example, a visual-data team could start with a business manifest, select a batch of videos for review, extract the relevant frames, and pass them to a model or a person. By retaining the source video and timestamp, the results can be traced back to the original business records instead of becoming a collection of images with unclear origins.
+
+## Start Locally and Scale When Needed
+
+Vane Data supports local execution as well as distributed execution with Ray. You can first validate a pipeline with local images, then consider Ray as the data volume and processing requirements grow.
+
+When changing execution environments, make sure every worker can access the inputs and has the required media dependencies installed. The Quickstart's local image example needs no GPU, model credentials, or external cluster, making it a useful place to start. [Quickstart](/docs/data/quickstart/quickstart)
+
+## When Is Vane Data a Good Fit?
+
+If your work primarily involves querying tables or analyzing Parquet, DuckDB is already a strong choice.
+
+If your pipelines also repeatedly process images, video, or audio, and you want to bring business filtering, media processing, and model calls closer together, Vane Data is worth exploring. It extends a SQL workflow familiar to DuckDB users to include multimodal processing.
+
+Try starting with a real batch of images: select the files to process, inspect their dimensions, transform them, and see whether the results are ready for the next step. Completing a small task end to end makes it easier to decide whether the approach fits your work.
+
+- [Explore the Vane Data documentation](/docs/data)
+- [Run the local image Quickstart](/docs/data/quickstart/quickstart)
+- [Visit the GitHub repository](https://github.com/AstroVela/vane)
