@@ -7,7 +7,7 @@ date: 2026-12-10
 
 In many data workflows, files do not need to be read immediately. A video pipeline might first select files by date, source, or size; a packed file task might inspect only the head and tail of a segment; and an image workflow might use business records to choose which images to process.
 
-Vane's native `File` type represents a file as a reference containing its location, type, byte range, and checksum. It can participate in SQL queries and pass into Python processing, where `open()` reads the content when needed.
+Vane's native `File` type represents a file as a reference containing its location, type, byte range, and checksum. It can participate in SQL queries and be passed to Python processing, where `open()` reads the content when needed.
 
 **File selection and content reading can happen as separate steps.**
 
