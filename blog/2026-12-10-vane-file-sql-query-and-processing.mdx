@@ -1,0 +1,150 @@
+---
+slug: vane-file-sql-query-and-processing
+title: "Vane File: Query and Process Files with SQL"
+description: Represent files and byte ranges as queryable references, filter them with SQL, and read their contents on demand in Python.
+date: 2026-12-10
+---
+
+In many data workflows, files do not need to be read immediately. A video pipeline might first select files by date, source, or size; a packed file task might inspect only the head and tail of a segment; and an image workflow might use business records to choose which images to process.
+
+Vane's native `File` type represents a file as a reference containing its location, type, byte range, and checksum. It can participate in SQL queries and pass into Python processing, where `open()` reads the content when needed.
+
+**File selection and content reading can happen as separate steps.**
+
+<!-- truncate -->
+
+## Why Does a File Need a Native Type?
+
+A path string is simple:
+
+```python
+file_path = "/data/video.mp4"
+```
+
+But a path alone does not describe a segment of a larger file. Processing that segment also requires its starting byte, length, content type, and any known checksum. When these are stored in separate columns, each processing stage must combine them again, and the SQL-to-Python interface must specify how to pass them.
+
+Reading the content directly is another option:
+
+```python
+data = open(file_path, "rb").read()
+```
+
+This obtains the entire file, but incurs the read and memory cost up front even when the next step needs only a few bytes.
+
+Vane File represents a file as an independent reference object. It describes where the file is, which range it covers, and its known properties. Constructing the reference does not read the file body.
+
+## What Does a File Value Contain?
+
+| Field | Purpose |
+| --- | --- |
+| `url` | Address of the file or object |
+| `content_type` | Declared content type, such as a MIME type |
+| `position` | Starting byte of the referenced range in the original object |
+| `size` | Length of the referenced range |
+| `checksum` | Known checksum information |
+
+`position` and `size` must either both be supplied or both omitted. When omitted, the File represents the entire object; when supplied, it represents a byte range.
+
+```python
+import vane
+
+f = vane.File(
+    "/data/packed.bin",
+    position=4096,
+    size=8192,
+)
+```
+
+This reference describes 8,192 bytes starting at byte 4,096 of `packed.bin`. Creating it does not read those bytes.
+
+Vane also provides `ImageFile`, `AudioFile`, and `VideoFile` for images, audio, and video. They use the same five fields and provide media-specific processing capabilities.
+
+## How Does File Support On-Demand Reads?
+
+### Filter Using Reference Metadata
+
+Suppose each record describes a file segment with an address, starting position, and length. To select segments no larger than 8 KiB, the file body need not be opened merely to obtain the length:
+
+```sql
+SELECT f
+FROM (
+    SELECT file(
+        '/data/packed.bin',
+        NULL,
+        4096,
+        8192,
+        NULL
+    ) AS f
+)
+WHERE file_size(f) <= 8192;
+```
+
+Here `file_size(f)` can use the range length declared in the File reference without reading the content. To inspect the underlying storage object, `file_stat()` provides metadata such as object size, modification time, version, ETag, and content type.
+
+The two functions answer different questions: `file_size()` describes the size represented by the File reference, while `file_stat()` describes the underlying object. Multiple File segments of a 100 MB object can have different `file_size()` values while sharing the same `file_stat().object_size`.
+
+### Read Within a Logical Range
+
+Once a reference has been selected and its content is needed, call `open()`:
+
+```python
+with f.open(buffer_size=4096) as reader:
+    head = reader.read(16)
+```
+
+The result is a readable File Reader, not the whole file as bytes. The reader treats the referenced range as a logical window: `read()` reads from the current logical position, `seek()` moves within the window, and the logical origin is 0 rather than the absolute offset in the original object.
+
+For a File referencing `[4096, 12288)`, `seek(0)` maps to byte 4096 of the original, `seek(16)` maps to byte 4112, and `seek(0, 2)` moves to the end of the segment. The caller need not recalculate the original offset for every read.
+
+The reader uses configurable buffering and on-demand I/O, so a head-and-tail check does not require first materializing the entire range as bytes. Buffering can cause read-ahead, however, so the actual I/O volume may differ from the bytes returned by `read()`.
+
+### Pass the Same File Between SQL and Python
+
+SQL can select files using business fields, while Python performs format checks, parsing, or other specialized processing. The same File object passes between them without splitting the path, offset, and length or reconstructing the reference in Python.
+
+## Example: Read Only the Head and Tail of a Segment
+
+Assume `/data/packed.bin` is at least 12 KiB long and contains a segment starting at byte 4096 with a length of 8192 bytes. Select segments no larger than 8192 bytes, read their first 16 bytes, and then read their last 16 bytes:
+
+```python
+import vane
+
+vane.configure(runner="local")
+
+with vane.connect() as con:
+    # Construct a range reference and filter by its declared length.
+    f = con.sql("""
+        SELECT f
+        FROM (
+            SELECT file('/data/packed.bin', NULL,
+                        4096, 8192, NULL) AS f
+        )
+        WHERE file_size(f) <= 8192
+    """).fetchone()[0]
+
+    # Read the head and tail of the segment.
+    with f.open(buffer_size=4096) as reader:
+        head = reader.read(16)
+        reader.seek(-16, 2)
+        tail = reader.read(16)
+
+    print(f.size, len(head), len(tail))
+```
+
+Output:
+
+```text
+8192 16 16
+```
+
+`head` corresponds to `[4096, 4112)` in the original object, and `tail` to `[12272, 12288)`. The reader maps the logical range to the original offsets. This example needs only the base `vane-ai` package; no media decoding library is required.
+
+## Bring Files into the Data Pipeline
+
+The same pattern extends beyond one segment. Use `list_files()` to enumerate files, or construct File references from the addresses, offsets, and lengths in a business index. SQL can combine business fields and file metadata to select references, then pass them to Python parsers or Vane media functions.
+
+For images, audio, and video, `ImageFile`, `AudioFile`, and `VideoFile` provide corresponding metadata extraction, decoding, and analysis capabilities.
+
+In a multimodal pipeline, a file can be a data object that is queried, passed, inspected, and processed. **First use data queries to decide which files to process, then read the relevant content when it is needed.**
+
+For more information, see the [Vane File documentation](https://vane.astrovela.ai/docs/data/reference/multimodal-data/file).
