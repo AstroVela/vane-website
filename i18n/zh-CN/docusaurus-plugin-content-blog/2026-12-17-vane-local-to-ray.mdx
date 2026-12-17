@@ -1,0 +1,127 @@
+---
+slug: vane-local-to-ray
+title: "从本机到 Ray 集群：Vane 让数据处理平滑扩展"
+description: "用四笔订单对比 Vane Local Runner 和 Ray Runner，了解如何复用同一条 SQL，并在集群上组织数据交换、传递连接设置和调度模型 UDF。"
+date: 2026-12-17
+image: /img/blog/vane-local-to-ray/cover.jpg
+---
+
+<p className="blog-body-lead">数据处理通常从本机开发开始。以按商品类别统计销售额为例，开发者会先用一小批订单核对筛选条件、商品关联关系和汇总金额，再把查询用到完整数据集。</p>
+
+<!-- truncate -->
+
+当单机资源不足，团队往往需要为集群重新组织任务，决定如何切分订单、如何让订单找到对应的商品，以及如何合并各节点的统计结果。假如这些步骤都要手写，团队还得再验证一遍，新程序和原来的 SQL 算的是不是同一笔账。
+
+**Vane 提供 Local Runner 和 Ray Runner，让受支持的 SQL 和 Relation API 查询可以在本机或 Ray 集群上执行。开发者定义数据处理逻辑，Vane 负责组织底层计算。**
+
+## 两种 Runner，覆盖从本机开发到分布式计算
+
+| 执行方式 | 运行机制 | 适用场景 |
+| --- | --- | --- |
+| Local Runner | 在当前进程中使用原生执行引擎，无需启动 Ray | 本机开发、样本核对、单机处理 |
+| Ray Runner | 将受支持的查询计划交给 Ray，由执行层组织分布式任务 | 大规模扫描、多节点计算、分布式 UDF |
+
+两种 Runner 共享查询表达。开发者在创建连接前选择执行方式，便可以在扩大计算规模时沿用已经验证过的筛选条件、关联键和统计口径。
+
+## Vane 如何在集群上执行同一条查询
+
+### 根据查询计划组织分布式计算
+
+假设两批订单分布在不同节点上，两批里都有图书订单。每个节点都能独立筛选已支付订单，但如果直接拼接各自的统计结果，报表里就会出现两行“图书”。要得到全局销售额，还需要把同一类别的结果合并。
+
+在 Ray 模式下，Vane 根据绑定和优化后的查询计划安排扫描、关联和聚合，在需要时组织节点间的数据交换。开发者用 `JOIN` 表达订单与商品的对应关系，用 `GROUP BY` 指定汇总维度，执行层负责安排数据如何分布和汇合。
+
+### 将连接设置和扩展信息带到执行节点
+
+如果进一步按天统计销售额，接近午夜的订单应该算在哪一天？对于按本地日期归类的带时区时间戳，答案取决于连接使用的时区。
+
+Vane 会随查询计划传递时区等连接设置和扩展身份信息。执行节点在重新绑定和执行计划时重放相关设置，并核对扩展是否匹配。团队仍需提前准备数据路径、访问凭据与兼容依赖。
+
+### 协调原生查询与模型 UDF 的资源
+
+在 AI 数据处理中，查询还可能先筛选商品，再通过用户自定义函数（UDF）调用模型生成图片描述。如果外层任务提前占满 Ray 的资源配额，模型任务就可能一直等待调度。
+
+Vane 的常驻原生 Worker 不会预先占满节点的 Ray CPU、GPU 配额。运行模型的 UDF Actor 按自身配置申请资源，让数据查询和模型推理可以在同一作业中协同执行，减少开发者需要维护的进程管理和任务编排代码。
+
+## 用同一条 SQL 核对两种执行方式
+
+假设有两组 Parquet 文件。订单表每行代表一笔订单，金额单位为元。商品表的 `product_id` 唯一，每笔订单都能匹配到一种商品。
+
+| 数据目录 | 字段 |
+| --- | --- |
+| `/shared/orders/` | `product_id`、`status`、`amount` |
+| `/shared/products/` | `product_id`、`category` |
+
+为了方便核对，先在这两个目录下只放样本文件。商品 1 和 2 属于 Books，商品 3 属于 Home。订单样本如下。
+
+| product_id | status | amount |
+| --- | --- | --- |
+| 1 | paid | 80 |
+| 2 | paid | 120 |
+| 1 | pending | 50 |
+| 3 | paid | 60 |
+
+### 第一步，在本机验证查询
+
+```python
+import vane
+
+vane.configure(runner="local")
+
+with vane.connect() as con:
+    con.sql("""
+        SELECT p.category,
+               count(*) AS orders,
+               sum(o.amount) AS revenue
+        FROM read_parquet('/shared/orders/*.parquet') AS o
+        JOIN read_parquet('/shared/products/*.parquet') AS p
+          ON o.product_id = p.product_id
+        WHERE o.status = 'paid'
+        GROUP BY p.category
+    """).show()
+```
+
+Books 下两种商品的已支付订单应合并为一行，待支付的 50 元不计入销售额。预期结果如下，行序可能不同。
+
+| category | orders | revenue |
+| --- | --- | --- |
+| Books | 2 | 200 |
+| Home | 1 | 60 |
+
+### 第二步，在 Ray 集群上复核，再扩大数据范围
+
+准备好可连接的 Ray 集群，确保各节点能读取相同的共享文件，并安装了匹配的 Vane 和扩展。在能够通过 `auto` 找到该集群的环境中，另起一个 Python 进程运行下面的程序。已有连接不会随 Runner 配置自动切换。
+
+```python
+import vane
+
+vane.set_runner_ray(address="auto")
+
+with vane.connect() as con:
+    con.sql("""
+        SELECT p.category,
+               count(*) AS orders,
+               sum(o.amount) AS revenue
+        FROM read_parquet('/shared/orders/*.parquet') AS o
+        JOIN read_parquet('/shared/products/*.parquet') AS p
+          ON o.product_id = p.product_id
+        WHERE o.status = 'paid'
+        GROUP BY p.category
+    """).show()
+```
+
+**两段程序只有创建连接前的配置不同。** 先让集群读取同一批样本，按类别对比订单数和销售额。确认一致后，再将两个目录的内容替换为完整数据集，避免样本和全量文件重复计入。
+
+对于受支持的 `COPY (SELECT …) TO … (FORMAT PARQUET)`，查询和写出可以放在同一个 SQL 作业里。本机默认写出单个文件，Ray 写出分片目录。下游程序需要按对应的文件布局读取结果。
+
+## 把已经验证的业务逻辑带到集群
+
+小规模任务用 Local Runner 就能完成时，分布式调度和数据交换可能增加耗时。需要更多算力时，团队可以根据实际负载检查算子支持、数据访问、依赖部署和资源配置，再评估扩大规模后的表现。
+
+在这份订单报表里，哪些订单计入销售额、如何关联商品、按什么维度汇总，都保留在同一条 SQL 中。**从本机验证到集群批量运行，团队可以一直维护同一份计算口径。**
+
+### 快速开始
+
+- [Vane 快速开始](/docs/data/quickstart/quickstart)
+- [Vane 集群部署说明](/docs/data/deploy/deployment)
+- [Vane GitHub 仓库](https://github.com/AstroVela/vane)

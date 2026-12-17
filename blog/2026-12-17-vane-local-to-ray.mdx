@@ -1,0 +1,127 @@
+---
+slug: vane-local-to-ray
+title: "From a laptop to a Ray cluster with Vane"
+description: "Check a sales report on four orders, then run the same SQL on a Ray cluster. Learn how Vane handles data exchange, connection settings, and model UDFs."
+date: 2026-12-17
+image: /img/blog/vane-local-to-ray/cover.jpg
+---
+
+<p className="blog-body-lead">A sales report often starts with a handful of orders on a developer’s laptop. Before processing the full dataset, you check which orders qualify, whether each order joins to the right product, and whether the totals add up.</p>
+
+<!-- truncate -->
+
+Once the data outgrows a single machine, you may find yourself writing code to split up orders, bring matching products and orders together, and combine partial totals. Now you have a second implementation of the report to check against the original SQL.
+
+**Vane can run supported SQL and Relation API queries through either the Local Runner or the Ray Runner. You define the calculation. Vane plans how to execute it.**
+
+## Choosing a runner
+
+| Runner | How it works | When to use it |
+| --- | --- | --- |
+| Local Runner | Runs the native engine in the current process without starting Ray | Develop queries, check samples, or process datasets that fit on one machine |
+| Ray Runner | Hands supported query plans to Ray for distributed execution | Scan larger datasets, use multiple nodes, or distribute user-defined functions (UDFs) |
+
+Choose a runner before opening a connection. Both runners accept the same query expressions, so you can keep the filters, join keys, and grouping rules you checked locally.
+
+## How Vane executes the query across nodes
+
+### Planning data movement
+
+Suppose two nodes each process a batch of orders that includes books. Each node can filter out unpaid orders independently. But if you simply concatenate the category totals, the report will have two rows for books. The final aggregation needs to combine both counts and both amounts.
+
+Vane uses the bound and optimized query plan to schedule scans, joins, and aggregations. It arranges data exchanges between nodes when needed. You specify how an order matches a product with `JOIN` and which totals you need with `GROUP BY`.
+
+### Carrying connection settings and extension information across nodes
+
+What happens if you break sales down by day? For an order placed close to midnight, the calendar date derived from a time zone–aware timestamp can depend on the session time zone.
+
+Vane sends connection settings and extension identifiers along with the plan. Workers reapply settings such as the time zone and check for extension mismatches when rebinding and executing the plan. You still need to provision data access, credentials, and compatible dependencies on the cluster.
+
+### Scheduling native queries and model UDFs
+
+An AI pipeline might filter a product catalog and then call a model through a UDF to generate image descriptions. If the outer tasks reserve all available Ray resources, the model actors may have to wait indefinitely.
+
+Vane’s long-lived native workers leave Ray CPU and GPU capacity available for UDF actors, which request resources according to their own configuration. This lets the query and model inference run in one job and reduces the process management and scheduling code you maintain.
+
+## Check both runners against the same four orders
+
+Start with two sets of Parquet files. Each order occupies one row, and amounts are in yuan. Each product has a unique `product_id`, and every order has a matching product.
+
+| Directory | Columns |
+| --- | --- |
+| `/shared/orders/` | `product_id`, `status`, `amount` |
+| `/shared/products/` | `product_id`, `category` |
+
+Put only the sample files in these directories for the first two runs. Products 1 and 2 belong to Books. Product 3 belongs to Home. Use these four orders.
+
+| product_id | status | amount |
+| --- | --- | --- |
+| 1 | paid | 80 |
+| 2 | paid | 120 |
+| 1 | pending | 50 |
+| 3 | paid | 60 |
+
+### Step 1. Check the query locally
+
+```python
+import vane
+
+vane.configure(runner="local")
+
+with vane.connect() as con:
+    con.sql("""
+        SELECT p.category,
+               count(*) AS orders,
+               sum(o.amount) AS revenue
+        FROM read_parquet('/shared/orders/*.parquet') AS o
+        JOIN read_parquet('/shared/products/*.parquet') AS p
+          ON o.product_id = p.product_id
+        WHERE o.status = 'paid'
+        GROUP BY p.category
+    """).show()
+```
+
+The two paid orders for different books should contribute to a single row. The pending order for 50 yuan should drop out. Expect the following results in either order.
+
+| category | orders | revenue |
+| --- | --- | --- |
+| Books | 2 | 200 |
+| Home | 1 | 60 |
+
+### Step 2. Check the sample on Ray, then run the full dataset
+
+Make sure all nodes can read the same files and have matching versions of Vane and the required extensions. Run the following program in a fresh Python process where `auto` can discover the running Ray cluster. Changing the runner does not switch an open connection.
+
+```python
+import vane
+
+vane.set_runner_ray(address="auto")
+
+with vane.connect() as con:
+    con.sql("""
+        SELECT p.category,
+               count(*) AS orders,
+               sum(o.amount) AS revenue
+        FROM read_parquet('/shared/orders/*.parquet') AS o
+        JOIN read_parquet('/shared/products/*.parquet') AS p
+          ON o.product_id = p.product_id
+        WHERE o.status = 'paid'
+        GROUP BY p.category
+    """).show()
+```
+
+**Only the runner configuration changes.** Compare the counts and revenue by category on the same sample first. Once the results match, replace the sample files with the full dataset. Leaving both sets in the directories could count the sample orders twice.
+
+For supported `COPY (SELECT …) TO … (FORMAT PARQUET)` statements, you can query and write the results in one SQL job. The Local Runner writes a single file by default. The Ray Runner writes a directory of shards. Make sure downstream readers expect the appropriate layout.
+
+## Keep one definition of the report
+
+For small jobs, scheduling and data exchange can cost more time than parallel execution saves. When you need more capacity, check operator support, data access, dependencies, and resource settings, then measure performance on a representative workload.
+
+The same SQL still defines which orders count, how products match, and which sales to group together. **You can maintain one definition of the report from the first local check through the full cluster run.**
+
+### Get started
+
+- [Vane quickstart](/docs/data/quickstart/quickstart)
+- [Cluster deployment guide](/docs/data/deploy/deployment)
+- [Vane on GitHub](https://github.com/AstroVela/vane)
